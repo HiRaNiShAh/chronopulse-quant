@@ -115,6 +115,7 @@ function connect(s) {
     const k = JSON.parse(e.data).k;
     series.update({time: Math.floor(k.t/1000), open:+k.o, high:+k.h, low:+k.l, close:+k.c});
     $('live-price').textContent = '$' + (+k.c).toLocaleString();
+    $('live-price').dataset.sym = sym;
   };
   ws.onerror = () => { wsHost = (wsHost + 1) % WS_HOSTS.length; };
   ws.onclose = () => { setStatus('RECONNECTING', false); setTimeout(() => connect(sym), 3000); };
@@ -123,6 +124,10 @@ function connect(s) {
 function renderModel(s) {
   if (!state) return;
   const a = state.assets[s];
+  if ($('live-price').textContent === '--' || $('live-price').dataset.sym !== s) {
+    $('live-price').textContent = '$' + a.price.toLocaleString();
+    $('live-price').dataset.sym = s;
+  }
   const b = $('sig-badge'); b.textContent = a.signal; b.className = 'sig-tag ' + a.signal;
   ['LONG','FLAT','SHORT'].forEach(k => {
     $('p-'+k.toLowerCase()).textContent = a.probabilities[k] + '%';
@@ -137,7 +142,7 @@ function renderModel(s) {
 }
 
 async function init() {
-  await loadHistory(sym);
+  try { await loadHistory(sym); } catch (e) { console.warn('REST klines failed', e); }
   connect(sym);
   try {
     const r = await fetch('./live_state.json?t=' + Date.now());
@@ -158,7 +163,9 @@ async function init() {
 document.querySelectorAll('.tabs button').forEach(btn => btn.onclick = async () => {
   document.querySelectorAll('.tabs button').forEach(b => b.classList.remove('active'));
   btn.classList.add('active'); sym = btn.dataset.sym;
-  series.setMarkers([]); await loadHistory(sym); connect(sym); renderModel(sym);
+  series.setMarkers([]);
+  try { await loadHistory(sym); } catch (e) { console.warn('REST klines failed', e); }
+  connect(sym); renderModel(sym);
 });
 init();
 </script>
