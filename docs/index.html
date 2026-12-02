@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>ChronoPulse | Live ONNX Quant Terminal</title>
+<script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+<style>
+:root{--bg:#070b14;--panel:#0d1424;--border:#1e293b;--text:#e2e8f0;--muted:#94a3b8;--green:#10b981;--red:#ef4444;--amber:#f59e0b;--cyan:#38bdf8}
+*{box-sizing:border-box;margin:0;padding:0;font-family:Inter,system-ui,monospace}
+body{background:var(--bg);color:var(--text);padding:14px}
+.topbar{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:12px 18px;margin-bottom:14px;gap:10px}
+.brand{font-size:1.1rem;font-weight:700;letter-spacing:.5px;color:var(--cyan)}
+.sub{font-size:.76rem;color:var(--muted)}
+.badge{background:rgba(245,158,11,.14);color:var(--amber);border:1px solid rgba(245,158,11,.4);padding:4px 10px;border-radius:999px;font-size:.78rem}
+.badge.on{background:rgba(16,185,129,.14);color:var(--green);border-color:rgba(16,185,129,.4)}
+.tabs button{background:#131c31;color:var(--text);border:1px solid var(--border);padding:6px 14px;border-radius:6px;cursor:pointer;font-weight:600;margin-left:6px}
+.tabs button.active{background:var(--cyan);color:#04101f;border-color:var(--cyan)}
+.grid{display:grid;grid-template-columns:2fr 1fr;gap:14px}
+@media(max-width:960px){.grid{grid-template-columns:1fr}}
+.card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:14px}
+.card h3{font-size:.8rem;text-transform:uppercase;color:var(--muted);margin-bottom:10px;letter-spacing:.6px}
+#candle-chart{width:100%;height:420px}
+.signal-box{display:flex;align-items:center;justify-content:space-between;padding:12px;border-radius:8px;background:#111a2e;border:1px solid var(--border);margin-bottom:12px}
+.sig-tag{font-size:1.3rem;font-weight:800;padding:4px 14px;border-radius:6px}
+.LONG{background:rgba(16,185,129,.2);color:var(--green);border:1px solid var(--green)}
+.SHORT{background:rgba(239,68,68,.2);color:var(--red);border:1px solid var(--red)}
+.FLAT{background:rgba(245,158,11,.2);color:var(--amber);border:1px solid var(--amber)}
+.bar-row{margin:8px 0;font-size:.82rem}
+.bar-track{height:8px;background:#1e293b;border-radius:4px;overflow:hidden;margin-top:4px}
+.bar-fill{height:100%;transition:width .4s}
+.metrics-row{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px}
+.metric{background:#111a2e;padding:10px;border-radius:8px;border:1px solid var(--border)}
+.metric span{display:block;font-size:.72rem;color:var(--muted)}
+.metric strong{font-size:1rem}
+.note{margin-top:14px;font-size:.74rem;color:var(--muted);line-height:1.5}
+</style>
+</head>
+<body>
+<div class="topbar">
+  <div>
+    <div class="brand">CHRONOPULSE // LIVE ONNX QUANT TERMINAL</div>
+    <div class="sub" id="meta-info">Loading model telemetry...</div>
+  </div>
+  <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+    <span class="badge" id="ws-status">CONNECTING</span>
+    <div class="tabs">
+      <button class="active" data-sym="BTCUSDT">BTC/USDT</button>
+      <button data-sym="ETHUSDT">ETH/USDT</button>
+      <button data-sym="SOLUSDT">SOL/USDT</button>
+    </div>
+  </div>
+</div>
+<div class="grid">
+  <div class="card">
+    <h3>Live 15m candles + model signal markers</h3>
+    <div id="candle-chart"></div>
+  </div>
+  <div style="display:flex;flex-direction:column;gap:14px">
+    <div class="card">
+      <h3>Neural policy output (last closed candle)</h3>
+      <div class="signal-box">
+        <div><div class="sub">LIVE PRICE</div><div style="font-size:1.3rem;font-weight:700" id="live-price">--</div></div>
+        <div class="sig-tag FLAT" id="sig-badge">--</div>
+      </div>
+      <div class="bar-row">LONG <span id="p-long" style="float:right">0%</span><div class="bar-track"><div class="bar-fill" id="b-long" style="width:0;background:var(--green)"></div></div></div>
+      <div class="bar-row">FLAT (risk-off) <span id="p-flat" style="float:right">0%</span><div class="bar-track"><div class="bar-fill" id="b-flat" style="width:0;background:var(--amber)"></div></div></div>
+      <div class="bar-row">SHORT <span id="p-short" style="float:right">0%</span><div class="bar-track"><div class="bar-fill" id="b-short" style="width:0;background:var(--red)"></div></div></div>
+      <div class="metrics-row">
+        <div class="metric"><span>Pred vol %</span><strong id="m-pvol">--</strong></div>
+        <div class="metric"><span>Flow imbalance</span><strong id="m-obi">--</strong></div>
+        <div class="metric"><span>OOS Sharpe</span><strong id="m-sharpe">--</strong></div>
+        <div class="metric"><span>OOS return %</span><strong id="m-ret">--</strong></div>
+        <div class="metric"><span>Buy&amp;Hold %</span><strong id="m-bh">--</strong></div>
+        <div class="metric"><span>Max DD %</span><strong id="m-dd">--</strong></div>
+      </div>
+    </div>
+    <div class="card">
+      <h3>Out-of-sample equity (net of fees, BTC)</h3>
+      <canvas id="equity-chart" height="150"></canvas>
+    </div>
+  </div>
+</div>
+<p class="note">Research demo. Signals come from a small GRU trained on ~1000 recent 15m candles; the out-of-sample
+numbers above are computed on a short held-out window and are NOT evidence of a tradable edge. Not financial advice.</p>
+
+<script>
+const REST = 'https://data-api.binance.vision/api/v3/klines';
+const WS_HOSTS = ['wss://data-stream.binance.vision/ws/', 'wss://stream.binance.com:9443/ws/'];
+let state = null, sym = 'BTCUSDT', ws = null, eq = null, wsHost = 0;
+
+const chart = LightweightCharts.createChart(document.getElementById('candle-chart'), {
+  layout:{background:{color:'#0d1424'},textColor:'#94a3b8'},
+  grid:{vertLines:{color:'#162036'},horzLines:{color:'#162036'}},
+  timeScale:{timeVisible:true,secondsVisible:false}
+});
+const series = chart.addCandlestickSeries({upColor:'#10b981',downColor:'#ef4444',borderVisible:false,wickUpColor:'#10b981',wickDownColor:'#ef4444'});
+new ResizeObserver(()=>chart.applyOptions({width:document.getElementById('candle-chart').clientWidth})).observe(document.getElementById('candle-chart'));
+
+const $ = id => document.getElementById(id);
+const setStatus = (t, on) => { $('ws-status').textContent = t; $('ws-status').className = 'badge' + (on ? ' on' : ''); };
+
+async function loadHistory(s) {
+  const r = await fetch(`${REST}?symbol=${s}&interval=15m&limit=300`);
+  const k = await r.json();
+  series.setData(k.map(c => ({time: Math.floor(c[0]/1000), open:+c[1], high:+c[2], low:+c[3], close:+c[4]})));
+}
+
+function connect(s) {
+  if (ws) { ws.onclose = null; ws.close(); }
+  ws = new WebSocket(`${WS_HOSTS[wsHost]}${s.toLowerCase()}@kline_15m`);
+  ws.onopen = () => setStatus('LIVE BINANCE STREAM', true);
+  ws.onmessage = e => {
+    const k = JSON.parse(e.data).k;
+    series.update({time: Math.floor(k.t/1000), open:+k.o, high:+k.h, low:+k.l, close:+k.c});
+    $('live-price').textContent = '$' + (+k.c).toLocaleString();
+  };
+  ws.onerror = () => { wsHost = (wsHost + 1) % WS_HOSTS.length; };
+  ws.onclose = () => { setStatus('RECONNECTING', false); setTimeout(() => connect(sym), 3000); };
+}
+
+function renderModel(s) {
+  if (!state) return;
+  const a = state.assets[s];
+  const b = $('sig-badge'); b.textContent = a.signal; b.className = 'sig-tag ' + a.signal;
+  ['LONG','FLAT','SHORT'].forEach(k => {
+    $('p-'+k.toLowerCase()).textContent = a.probabilities[k] + '%';
+    $('b-'+k.toLowerCase()).style.width = a.probabilities[k] + '%';
+  });
+  $('m-pvol').textContent = a.predicted_vol_pct;
+  $('m-obi').textContent = a.flow_imbalance;
+  series.setMarkers(a.candles.filter(c => c.signal !== 'FLAT').map(c => ({
+    time:c.time, position:c.signal==='LONG'?'belowBar':'aboveBar',
+    color:c.signal==='LONG'?'#10b981':'#ef4444', shape:c.signal==='LONG'?'arrowUp':'arrowDown',
+    text:`${c.signal} ${c.confidence}%`})));
+}
+
+async function init() {
+  await loadHistory(sym);
+  connect(sym);
+  try {
+    const r = await fetch('./live_state.json?t=' + Date.now());
+    state = await r.json();
+    $('meta-info').textContent = `${state.model_architecture} • last ONNX inference: ${state.updated_utc}`;
+    const m = state.backtest;
+    $('m-sharpe').textContent = m.oos_sharpe; $('m-ret').textContent = m.oos_net_return_pct;
+    $('m-bh').textContent = m.buy_hold_return_pct ?? '--'; $('m-dd').textContent = m.oos_max_dd_pct;
+    eq = new Chart($('equity-chart').getContext('2d'), {type:'line',
+      data:{labels:m.equity_curve.map((_,i)=>i+1),datasets:[{data:m.equity_curve,borderColor:'#38bdf8',backgroundColor:'rgba(56,189,248,.12)',fill:true,tension:.25,pointRadius:0}]},
+      options:{plugins:{legend:{display:false}},scales:{x:{display:false}}}});
+    renderModel(sym);
+  } catch (e) {
+    $('meta-info').textContent = 'Model output not generated yet — run train_and_export.py and run_live.py (see README).';
+  }
+}
+
+document.querySelectorAll('.tabs button').forEach(btn => btn.onclick = async () => {
+  document.querySelectorAll('.tabs button').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active'); sym = btn.dataset.sym;
+  series.setMarkers([]); await loadHistory(sym); connect(sym); renderModel(sym);
+});
+init();
+</script>
+</body>
+</html>
