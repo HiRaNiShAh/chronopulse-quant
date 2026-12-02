@@ -1,50 +1,66 @@
-"""Live inference (no torch). Run by GitHub Actions every 15 min."""
+"""Daily inference (no torch). Run by GitHub Actions after the NSE close."""
 import json
 import datetime
 import numpy as np
 import onnxruntime as ort
 
-from common import SEQ_LEN, FEATURE_COLS, SYMBOLS, fetch_klines, build_features, softmax
-
-LABELS = ["SHORT", "FLAT", "LONG"]
+from common import SEQ_LEN, BENCH, TICKERS, FEATURE_COLS, fetch_history, build_features, make_windows, sigmoid
 
 
 def main(model_path="docs/quant_model.onnx", out_path="docs/live_state.json"):
     session = ort.InferenceSession(model_path)
     sc = json.load(open("docs/scaler.json"))
-    mu, sd = np.array(sc["mu"], dtype=np.float32), np.array(sc["sd"], dtype=np.float32)
-    assets = {}
-    for sym in SYMBOLS:
-        df = build_features(fetch_klines(sym, "15m", 150)).dropna().reset_index(drop=True)
-        vals = ((df[FEATURE_COLS].values.astype(np.float32)) - mu) / sd
-        hist = []
-        for i in range(len(df) - 40, len(df)):
-            w = vals[i - SEQ_LEN + 1:i + 1][None]  # window ends at candle i (inclusive) -> uses only known data
-            lg, vp = session.run(None, {"features": w})
-            p = softmax(lg[0])
-            row = df.iloc[i]
-            hist.append({"time": int(row["open_time"] // 1000), "open": round(float(row["open"]), 4),
-                         "high": round(float(row["high"]), 4), "low": round(float(row["low"]), 4),
-                         "close": round(float(row["close"]), 4),
-                         "signal": LABELS[int(np.argmax(p))], "confidence": round(float(p.max()) * 100, 1),
-                         "probs": [round(float(x) * 100, 1) for x in p], "vol": round(float(vp[0][0]), 4)})
-        last, lrow = hist[-1], df.iloc[-1]
-        assets[sym] = {
-            "price": last["close"], "signal": last["signal"],
-            "probabilities": dict(zip(LABELS, last["probs"])),
-            "predicted_vol_pct": last["vol"],
-            "realized_vol_pct": round(float(lrow["realized_vol"]) * 100, 3),
-            "flow_imbalance": round(float(lrow["flow_imbalance"]), 3),
-            "candles": hist,
-        }
+    mu, sd = np.array(sc["mu"]), np.array(sc["sd"])
+    metrics = json.load(open("docs/backtest_metrics.json"))
+    thr = metrics["threshold"]
+
+    bench = fetch_history(BENCH, period="2y")
+    mkt_ret = np.log(bench["close"] / bench["close"].shift(1))
+
+    stocks = {}
+    for t in TICKERS:
+        try:
+            df = build_features(fetch_history(t, period="2y"), mkt_ret)
+            X, dates, _ = make_windows(df, mu, sd, with_target=False)
+            if len(X) < 5:
+                continue
+            X = X[-60:]
+            dates = dates[-60:]
+            logit, vol = session.run(None, {"features": X.astype(np.float32)})
+            p = sigmoid(logit.ravel())
+            tail = df.iloc[-120:]
+            pmap = {d: float(x) for d, x in zip(dates, p)}
+            candles = []
+            for d, row in tail.iterrows():
+                pu = pmap.get(d)
+                candles.append({"time": d.strftime("%Y-%m-%d"), "open": round(float(row["open"]), 2),
+                                "high": round(float(row["high"]), 2), "low": round(float(row["low"]), 2),
+                                "close": round(float(row["close"]), 2),
+                                "p_up": None if pu is None else round(pu, 4),
+                                "signal": None if pu is None else ("LONG" if pu > thr else "FLAT")})
+            last = df.iloc[-1]
+            prev = df.iloc[-2]
+            stocks[t] = {"name": t.replace(".NS", ""), "price": round(float(last["close"]), 2),
+                         "change_pct": round(float((last["close"] / prev["close"] - 1) * 100), 2),
+                         "p_up": round(float(p[-1]), 4), "signal": "LONG" if p[-1] > thr else "FLAT",
+                         "pred_vol_pct": round(float(vol.ravel()[-1]), 3),
+                         "last_date": df.index[-1].strftime("%Y-%m-%d"), "candles": candles}
+        except Exception as e:
+            print("SKIP", t, e)
+    if not stocks:
+        raise SystemExit("No ticker produced a prediction - not overwriting live_state.json")
+
     payload = {
-        "updated_utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
-        "model_architecture": "2-layer GRU + LayerNorm + volatility head (ONNX)",
-        "backtest": json.load(open("docs/backtest_metrics.json")),
-        "assets": assets,
+        "updated_utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+        "last_data_date": max(s["last_date"] for s in stocks.values()),
+        "threshold": thr,
+        "model": "2-layer GRU + LayerNorm, up-probability + volatility heads (ONNX)",
+        "backtest": metrics,
+        "longs": sorted([k for k, s in stocks.items() if s["signal"] == "LONG"]),
+        "stocks": stocks,
     }
-    json.dump(payload, open(out_path, "w"), indent=2)
-    print("Updated", out_path)
+    json.dump(payload, open(out_path, "w"))
+    print("Updated", out_path, "stocks:", len(stocks), "longs:", len(payload["longs"]))
 
 
 if __name__ == "__main__":

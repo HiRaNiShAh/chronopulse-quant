@@ -1,8 +1,9 @@
-name: ChronoPulse Live ONNX Inference
+name: ChronoPulse NSE Daily Inference
 
 on:
   schedule:
-    - cron: '*/15 * * * *'
+    # 10:45 UTC = 16:15 IST, Mon-Fri, after the NSE close (15:30 IST)
+    - cron: '45 10 * * 1-5'
   workflow_dispatch:
 
 permissions:
@@ -27,7 +28,7 @@ jobs:
       - name: Install inference dependencies
         run: pip install -r requirements.txt
 
-      - name: Run ONNX model on live candles
+      - name: Run ONNX model on latest NSE data
         run: python run_live.py
 
       - name: Commit updated signals
@@ -38,7 +39,7 @@ jobs:
           if git diff --staged --quiet; then
             echo "No changes"
           else
-            git commit -m "chore: update live signals"
+            git commit -m "chore: update NSE signals"
             git pull --rebase origin main
             git push
           fi
